@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { RoutineDay, WorkoutLog, LoggedExercise, LoggedSet } from '../types/gym';
 import { DEFAULT_ROUTINE } from '../data/defaultRoutine';
 import { addWorkoutLog } from '../utils/storage';
+import { syncLogsToSupabase } from '../utils/supabase';
+import { toLimaDateTimeLocal, fromLimaDateTimeLocal } from '../utils/dateAndStats';
 import { DecimalWeightInput } from './DecimalWeightInput';
-import { X, Calendar, Clock, Check, Plus, Trash2 } from 'lucide-react';
+import { X, Check } from 'lucide-react';
 
 interface ManualWorkoutModalProps {
   isOpen: boolean;
@@ -20,11 +22,17 @@ export const ManualWorkoutModal: React.FC<ManualWorkoutModalProps> = ({
 }) => {
   const effectiveDays = routineDays && routineDays.length > 0 ? routineDays : DEFAULT_ROUTINE;
   const [selectedDayId, setSelectedDayId] = useState<string>('dia-1');
-  const [workoutDateTime, setWorkoutDateTime] = useState<string>(
-    new Date().toISOString().slice(0, 16)
+  const [workoutDateTime, setWorkoutDateTime] = useState<string>(() =>
+    toLimaDateTimeLocal(new Date())
   );
   const [durationMinutes, setDurationMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>('');
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setWorkoutDateTime(toLimaDateTimeLocal(new Date()));
+    }
+  }, [isOpen]);
 
   // Initial exercises from template
   const initialExercises = React.useMemo(() => {
@@ -96,10 +104,11 @@ export const ManualWorkoutModal: React.FC<ManualWorkoutModalProps> = ({
   };
 
   const handleSave = () => {
-    const targetDay = routineDays.find((d) => d.id === selectedDayId) || routineDays[0];
+    const targetDay = effectiveDays.find((d) => d.id === selectedDayId) || effectiveDays[0];
     const durationSeconds = Math.max(60, durationMinutes * 60);
 
-    const startDate = new Date(workoutDateTime);
+    const startIso = fromLimaDateTimeLocal(workoutDateTime);
+    const startDate = new Date(startIso);
     const endDate = new Date(startDate.getTime() + durationSeconds * 1000);
 
     let totalVolume = 0;
@@ -125,12 +134,13 @@ export const ManualWorkoutModal: React.FC<ManualWorkoutModalProps> = ({
       durationSeconds,
       notes: notes.trim(),
       exercises,
-      totalVolumeKg: Math.round(totalVolume),
+      totalVolumeKg: Math.round(totalVolume * 10) / 10,
       totalSetsCompleted: totalSets,
       totalRepsCompleted: totalReps,
     };
 
     addWorkoutLog(newLog);
+    syncLogsToSupabase([newLog]).catch(() => {});
     onWorkoutAdded();
     onClose();
   };
@@ -185,13 +195,13 @@ export const ManualWorkoutModal: React.FC<ManualWorkoutModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-semibold text-slate-400 block mb-1">
-                Fecha y Hora Realizada
+                Fecha y Hora · Lima, Perú
               </label>
               <input
                 type="datetime-local"
                 value={workoutDateTime}
                 onChange={(e) => setWorkoutDateTime(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm sm:text-xs text-white focus:outline-none focus:border-emerald-500 font-mono-nums"
               />
             </div>
             <div>
@@ -263,25 +273,19 @@ export const ManualWorkoutModal: React.FC<ManualWorkoutModalProps> = ({
                           <DecimalWeightInput
                             value={s.weightKg}
                             onChange={(val) => handleWeightChange(exIdx, sIdx, val)}
-                            onAdjust={(delta) =>
-                              handleWeightChange(
-                                exIdx,
-                                sIdx,
-                                Math.max(0, Math.round((s.weightKg + delta) * 10) / 10)
-                              )
-                            }
                             size="sm"
-                            className="w-12 bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-center text-xs text-white font-mono-nums"
+                            className="w-14 bg-slate-950 border border-slate-700 rounded px-1 py-1 text-center text-sm sm:text-xs text-white font-mono-nums focus:outline-none focus:border-emerald-500"
                           />
                           <span className="text-[10px] text-slate-400">kg</span>
                           <span className="text-[10px] text-slate-600">×</span>
                           <input
                             type="number"
                             value={s.reps}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) =>
-                              handleRepsChange(exIdx, sIdx, parseInt(e.target.value) || 1)
+                              handleRepsChange(exIdx, sIdx, parseInt(e.target.value, 10) || 1)
                             }
-                            className="w-10 bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-center text-xs text-white font-mono-nums"
+                            className="w-11 bg-slate-950 border border-slate-700 rounded px-1 py-1 text-center text-sm sm:text-xs text-white font-mono-nums focus:outline-none focus:border-emerald-500"
                           />
                         </div>
                       </div>

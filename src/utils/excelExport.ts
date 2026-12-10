@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { WorkoutLog } from '../types/gym';
 import { prepareSeriesRows, prepareSessionsSummaryRows } from './googleWorkspace';
+import { getLimaDateKey } from './dateAndStats';
 
 export function exportToExcel(logs: WorkoutLog[]): void {
   const seriesRows = prepareSeriesRows(logs);
@@ -16,7 +17,7 @@ export function exportToExcel(logs: WorkoutLog[]): void {
   const wsSessions = XLSX.utils.aoa_to_sheet(sessionsRows);
   XLSX.utils.book_append_sheet(wb, wsSessions, 'Resumen_Sesiones');
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLimaDateKey();
   XLSX.writeFile(wb, `GymTrack_BaseDatos_${todayStr}.xlsx`);
 }
 
@@ -29,7 +30,7 @@ export function exportToCSV(logs: WorkoutLog[]): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLimaDateKey();
   a.download = `GymTrack_Series_${todayStr}.csv`;
   a.click();
   URL.revokeObjectURL(url);

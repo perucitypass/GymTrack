@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { WorkoutLog } from '../types/gym';
+import { getLimaDateKey, getLimaTime24 } from './dateAndStats';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -111,9 +112,8 @@ export function prepareSeriesRows(logs: WorkoutLog[]): (string | number)[][] {
   const sorted = [...logs].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
 
   sorted.forEach((log) => {
-    const dateObj = new Date(log.startTime);
-    const dateStr = dateObj.toISOString().slice(0, 10);
-    const timeStr = dateObj.toTimeString().slice(0, 5);
+    const dateStr = getLimaDateKey(log.startTime);
+    const timeStr = getLimaTime24(log.startTime);
 
     log.exercises.forEach((ex) => {
       ex.sets.forEach((set) => {
@@ -157,9 +157,8 @@ export function prepareSessionsSummaryRows(logs: WorkoutLog[]): (string | number
   const sorted = [...logs].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
 
   sorted.forEach((log) => {
-    const dateObj = new Date(log.startTime);
-    const dateStr = dateObj.toISOString().slice(0, 10);
-    const timeStr = dateObj.toTimeString().slice(0, 5);
+    const dateStr = getLimaDateKey(log.startTime);
+    const timeStr = getLimaTime24(log.startTime);
     const durationMinutes = Math.round(log.durationSeconds / 60);
 
     rows.push([

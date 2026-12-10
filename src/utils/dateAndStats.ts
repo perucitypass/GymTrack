@@ -1,10 +1,127 @@
 import { WorkoutLog } from '../types/gym';
 
+export const LIMA_TIMEZONE = 'America/Lima';
+export const LIMA_UTC_OFFSET = '-05:00'; // Perú mantiene UTC-5 todo el año (sin horario de verano)
+
+export interface LimaDateParts {
+  year: number;
+  month: number; // 1-12
+  day: number; // 1-31
+  hour: number; // 0-23
+  minute: number; // 0-59
+  second: number; // 0-59
+}
+
+export function getLimaDateParts(dateInput: Date | string = new Date()): LimaDateParts {
+  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  const safeDate = isNaN(d.getTime()) ? new Date() : d;
+
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: LIMA_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  const parts = formatter.formatToParts(safeDate);
+  const getPart = (type: string) => {
+    const found = parts.find((p) => p.type === type)?.value || '0';
+    return parseInt(found, 10);
+  };
+
+  return {
+    year: getPart('year'),
+    month: getPart('month'),
+    day: getPart('day'),
+    hour: getPart('hour') === 24 ? 0 : getPart('hour'),
+    minute: getPart('minute'),
+    second: getPart('second'),
+  };
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Returns YYYY-MM-DD in America/Lima timezone
+ */
+export function getLimaDateKey(dateInput: Date | string = new Date()): string {
+  const p = getLimaDateParts(dateInput);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+/**
+ * Returns HH:mm (24h) in America/Lima timezone
+ */
+export function getLimaTime24(dateInput: Date | string = new Date()): string {
+  const p = getLimaDateParts(dateInput);
+  return `${pad2(p.hour)}:${pad2(p.minute)}`;
+}
+
+/**
+ * Formats a Date or ISO string into YYYY-MM-DDTHH:mm in America/Lima for <input type="datetime-local">
+ */
+export function toLimaDateTimeLocal(dateInput: Date | string = new Date()): string {
+  const p = getLimaDateParts(dateInput);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}`;
+}
+
+/**
+ * Converts a YYYY-MM-DDTHH:mm value entered in Lima local time into an ISO UTC string
+ */
+export function fromLimaDateTimeLocal(localDateTimeStr: string): string {
+  if (!localDateTimeStr) return new Date().toISOString();
+  const normalized = localDateTimeStr.length === 16 ? `${localDateTimeStr}:00` : localDateTimeStr;
+  const parsed = new Date(`${normalized}${LIMA_UTC_OFFSET}`);
+  if (isNaN(parsed.getTime())) {
+    const fallback = new Date(localDateTimeStr);
+    return isNaN(fallback.getTime()) ? new Date().toISOString() : fallback.toISOString();
+  }
+  return parsed.toISOString();
+}
+
+/**
+ * Creates a Date representing 00:00:00.000 or 23:59:59.999 in America/Lima for a given Y/M/D
+ */
+export function createLimaDate(
+  year: number,
+  month: number, // 1-12
+  day: number,
+  endOfDay = false
+): Date {
+  // Normalize overflow/underflow days cleanly via UTC calendar math
+  const utcNorm = new Date(Date.UTC(year, month - 1, day));
+  const y = utcNorm.getUTCFullYear();
+  const m = utcNorm.getUTCMonth() + 1;
+  const d = utcNorm.getUTCDate();
+  const timePart = endOfDay ? '23:59:59.999' : '00:00:00.000';
+  return new Date(`${y}-${pad2(m)}-${pad2(d)}T${timePart}${LIMA_UTC_OFFSET}`);
+}
+
+export function addLimaDays(date: Date, deltaDays: number, endOfDay = false): Date {
+  const p = getLimaDateParts(date);
+  return createLimaDate(p.year, p.month, p.day + deltaDays, endOfDay);
+}
+
+/**
+ * Returns day of week in Lima: 0 = Sunday, 1 = Monday ... 6 = Saturday
+ */
+export function getLimaDayOfWeek(dateInput: Date | string = new Date()): number {
+  const p = getLimaDateParts(dateInput);
+  return new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
+}
+
 export function formatDuration(seconds: number): string {
   if (isNaN(seconds) || seconds < 0) return '0 min';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
+  const totalSec = Math.floor(seconds);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
 
   if (hrs > 0) {
     return `${hrs}h ${mins}m`;
@@ -17,16 +134,18 @@ export function formatDuration(seconds: number): string {
 
 export function formatStopwatch(seconds: number): string {
   if (isNaN(seconds) || seconds < 0) return '00:00:00';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
+  const totalSec = Math.floor(seconds);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
   return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
 export function formatDateSpanish(dateString: string): string {
   try {
     const d = new Date(dateString);
-    return d.toLocaleDateString('es-ES', {
+    return d.toLocaleDateString('es-PE', {
+      timeZone: LIMA_TIMEZONE,
       weekday: 'short',
       day: 'numeric',
       month: 'short',
@@ -40,44 +159,43 @@ export function formatDateSpanish(dateString: string): string {
 export function formatTimeSpanish(dateString: string): string {
   try {
     const d = new Date(dateString);
-    return d.toLocaleTimeString('es-ES', {
+    return d.toLocaleTimeString('es-PE', {
+      timeZone: LIMA_TIMEZONE,
       hour: '2-digit',
       minute: '2-digit',
+      hour12: true,
     });
   } catch {
     return '';
   }
 }
 
-// Get the Monday of a given date's week
+// Get the Monday 00:00:00 America/Lima of a given date's week
 export function getStartOfWeek(d: Date): Date {
-  const date = new Date(d);
-  const day = date.getDay();
-  // In JS: 0 is Sunday, 1 is Monday... 6 is Saturday
+  const p = getLimaDateParts(d);
+  const day = getLimaDayOfWeek(d); // 0 = Sun, 1 = Mon...
   const diff = (day === 0 ? -6 : 1) - day;
-  date.setDate(date.getDate() + diff);
-  date.setHours(0, 0, 0, 0);
-  return date;
+  return createLimaDate(p.year, p.month, p.day + diff, false);
 }
 
 export function getEndOfWeek(startOfWeek: Date): Date {
-  const end = new Date(startOfWeek);
-  end.setDate(end.getDate() + 6);
-  end.setHours(23, 59, 59, 999);
-  return end;
+  return addLimaDays(startOfWeek, 6, true);
 }
 
 export function getStartOfMonth(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0);
+  const p = getLimaDateParts(d);
+  return createLimaDate(p.year, p.month, 1, false);
 }
 
 export function getEndOfMonth(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+  const p = getLimaDateParts(d);
+  const lastDay = new Date(Date.UTC(p.year, p.month, 0)).getUTCDate();
+  return createLimaDate(p.year, p.month, lastDay, true);
 }
 
 export interface DayStats {
   dayName: string; // 'Lun', 'Mar', 'Mié', etc.
-  dateString: string; // YYYY-MM-DD
+  dateString: string; // YYYY-MM-DD (Lima)
   workouts: WorkoutLog[];
   totalDurationMinutes: number;
   totalVolumeKg: number;
@@ -109,13 +227,11 @@ export function computeWeeklySummary(logs: WorkoutLog[], referenceDate: Date): W
   const days: DayStats[] = [];
 
   for (let i = 0; i < 7; i++) {
-    const currentDayDate = new Date(weekStart);
-    currentDayDate.setDate(currentDayDate.getDate() + i);
-    const dateStr = currentDayDate.toISOString().split('T')[0];
+    const currentDayDate = addLimaDays(weekStart, i, false);
+    const dateStr = getLimaDateKey(currentDayDate);
 
     const dayWorkouts = weekLogs.filter((log) => {
-      const d = new Date(log.startTime).toISOString().split('T')[0];
-      return d === dateStr;
+      return getLimaDateKey(log.startTime) === dateStr;
     });
 
     const dayDurationMin = Math.round(
@@ -138,8 +254,17 @@ export function computeWeeklySummary(logs: WorkoutLog[], referenceDate: Date): W
   const totalSets = weekLogs.reduce((acc, curr) => acc + curr.totalSetsCompleted, 0);
   const totalReps = weekLogs.reduce((acc, curr) => acc + curr.totalRepsCompleted, 0);
 
-  const startFormatted = weekStart.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
-  const endFormatted = weekEnd.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+  const startFormatted = weekStart.toLocaleDateString('es-PE', {
+    timeZone: LIMA_TIMEZONE,
+    day: 'numeric',
+    month: 'short',
+  });
+  const endFormatted = weekEnd.toLocaleDateString('es-PE', {
+    timeZone: LIMA_TIMEZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
   const weekLabel = `${startFormatted} – ${endFormatted}`;
 
   return {
@@ -167,6 +292,7 @@ export interface MonthlyWeekItem {
 export interface MonthlyStats {
   monthDate: Date;
   monthName: string;
+  monthIndex: number; // 0-11 in Lima
   year: number;
   totalSessions: number;
   totalDurationSeconds: number;
@@ -182,6 +308,8 @@ export interface MonthlyStats {
 export function computeMonthlySummary(logs: WorkoutLog[], referenceDate: Date): MonthlyStats {
   const start = getStartOfMonth(referenceDate);
   const end = getEndOfMonth(referenceDate);
+  const startParts = getLimaDateParts(start);
+  const endParts = getLimaDateParts(end);
 
   const monthLogs = logs.filter((log) => {
     const logDate = new Date(log.startTime);
@@ -209,16 +337,16 @@ export function computeMonthlySummary(logs: WorkoutLog[], referenceDate: Date): 
     else dayDistribution['Otro']++;
   });
 
-  // Calculate 4-5 weeks of the month
+  // Calculate 4-5 weeks of the month in Lima time
   const weeks: MonthlyWeekItem[] = [];
-  const daysInMonth = end.getDate();
+  const daysInMonth = endParts.day;
   const weekChunkSize = 7;
   let weekIndex = 1;
 
   for (let d = 1; d <= daysInMonth; d += weekChunkSize) {
     const endD = Math.min(d + weekChunkSize - 1, daysInMonth);
-    const chunkStart = new Date(start.getFullYear(), start.getMonth(), d, 0, 0, 0);
-    const chunkEnd = new Date(start.getFullYear(), start.getMonth(), endD, 23, 59, 59);
+    const chunkStart = createLimaDate(startParts.year, startParts.month, d, false);
+    const chunkEnd = createLimaDate(startParts.year, startParts.month, endD, true);
 
     const chunkLogs = monthLogs.filter((l) => {
       const dt = new Date(l.startTime);
@@ -238,13 +366,17 @@ export function computeMonthlySummary(logs: WorkoutLog[], referenceDate: Date): 
     weekIndex++;
   }
 
-  const monthName = start.toLocaleDateString('es-ES', { month: 'long' });
+  const monthName = start.toLocaleDateString('es-PE', {
+    timeZone: LIMA_TIMEZONE,
+    month: 'long',
+  });
   const capitalizedMonth = monthName.charAt(0).toUpperCase() + monthName.slice(1);
 
   return {
     monthDate: start,
     monthName: capitalizedMonth,
-    year: start.getFullYear(),
+    monthIndex: startParts.month - 1,
+    year: startParts.year,
     totalSessions,
     totalDurationSeconds,
     totalVolumeKg,
@@ -296,11 +428,9 @@ export function computeWeeklyVolumeEvolution(
   percentageChangeLastWeek: number | null;
   bestWeek: WeeklyVolumeEvolutionPoint | null;
 } {
-  // Find latest date between referenceDate and newest log
   const now = new Date(referenceDate);
   const currentWeekMonday = getStartOfWeek(now);
 
-  // If 'all', find the oldest log date
   let weeksCount = typeof numberOfWeeks === 'number' ? numberOfWeeks : 8;
   if (numberOfWeeks === 'all' && logs.length > 0) {
     const oldestTimestamp = Math.min(...logs.map((l) => new Date(l.startTime).getTime()));
@@ -313,15 +443,9 @@ export function computeWeeklyVolumeEvolution(
 
   const result: WeeklyVolumeEvolutionPoint[] = [];
 
-  // Generate weeks from oldest to newest
   for (let i = weeksCount - 1; i >= 0; i--) {
-    const wStart = new Date(currentWeekMonday);
-    wStart.setDate(currentWeekMonday.getDate() - i * 7);
-    wStart.setHours(0, 0, 0, 0);
-
-    const wEnd = new Date(wStart);
-    wEnd.setDate(wStart.getDate() + 6);
-    wEnd.setHours(23, 59, 59, 999);
+    const wStart = addLimaDays(currentWeekMonday, -i * 7, false);
+    const wEnd = addLimaDays(wStart, 6, true);
 
     const weekWorkouts = logs.filter((log) => {
       const logDate = new Date(log.startTime);
@@ -337,23 +461,31 @@ export function computeWeeklyVolumeEvolution(
     const sessionsCount = weekWorkouts.length;
     const avgVolumePerSession = sessionsCount > 0 ? Math.round(volumeKg / sessionsCount) : 0;
 
-    const startDay = wStart.getDate();
-    const startMonth = wStart.toLocaleDateString('es-ES', { month: 'short' });
-    const endDay = wEnd.getDate();
-    const endMonth = wEnd.toLocaleDateString('es-ES', { month: 'short' });
+    const startParts = getLimaDateParts(wStart);
+    const endParts = getLimaDateParts(wEnd);
+    const startMonth = wStart.toLocaleDateString('es-PE', {
+      timeZone: LIMA_TIMEZONE,
+      month: 'short',
+    });
+    const endMonth = wEnd.toLocaleDateString('es-PE', {
+      timeZone: LIMA_TIMEZONE,
+      month: 'short',
+    });
 
-    const label = `${startDay} ${startMonth}`;
+    const label = `${startParts.day} ${startMonth}`;
     const shortRange =
       startMonth === endMonth
-        ? `${startDay} - ${endDay} ${startMonth}`
-        : `${startDay} ${startMonth} - ${endDay} ${endMonth}`;
+        ? `${startParts.day} - ${endParts.day} ${startMonth}`
+        : `${startParts.day} ${startMonth} - ${endParts.day} ${endMonth}`;
 
     const isCurrentWeek = i === 0;
+    const wStartKey = getLimaDateKey(wStart);
+    const wEndKey = getLimaDateKey(wEnd);
 
     result.push({
-      weekKey: wStart.toISOString().slice(0, 10),
-      weekStart: wStart.toISOString().slice(0, 10),
-      weekEnd: wEnd.toISOString().slice(0, 10),
+      weekKey: wStartKey,
+      weekStart: wStartKey,
+      weekEnd: wEndKey,
       label,
       shortRange,
       fullLabel: `Semana ${shortRange}`,
@@ -372,12 +504,10 @@ export function computeWeeklyVolumeEvolution(
   const totalVolumeKg = result.reduce((sum, r) => sum + r.volumeKg, 0);
   const totalSessions = result.reduce((sum, r) => sum + r.sessionsCount, 0);
 
-  // Compute average weekly volume across active weeks (or all weeks if active > 0)
   const activeWeeks = result.filter((r) => r.volumeKg > 0);
   const avgWeeklyVolumeKg =
     activeWeeks.length > 0 ? Math.round(totalVolumeKg / activeWeeks.length) : 0;
 
-  // Percentage change between latest week and previous week
   let percentageChangeLastWeek: number | null = null;
   if (result.length >= 2) {
     const currentWeekVol = result[result.length - 1].volumeKg;
@@ -389,7 +519,6 @@ export function computeWeeklyVolumeEvolution(
     }
   }
 
-  // Find best week
   let bestWeek: WeeklyVolumeEvolutionPoint | null = null;
   if (result.length > 0 && maxVolumeKg > 0) {
     bestWeek = [...result].sort((a, b) => b.volumeKg - a.volumeKg)[0];
@@ -409,7 +538,6 @@ export function computeWeeklyVolumeEvolution(
 export function getExerciseProgression(logs: WorkoutLog[], exerciseName: string): ExerciseProgressionPoint[] {
   const points: ExerciseProgressionPoint[] = [];
 
-  // Logs ordered from oldest to newest
   const sorted = [...logs].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
 
   sorted.forEach((log) => {
@@ -433,4 +561,3 @@ export function getExerciseProgression(logs: WorkoutLog[], exerciseName: string)
 
   return points;
 }
-

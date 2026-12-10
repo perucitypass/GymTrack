@@ -127,3 +127,26 @@ export async function fetchLogsFromSupabase(): Promise<{
     return { logs: [], error: msg };
   }
 }
+
+/**
+ * Delete a workout log by ID from Supabase
+ */
+export async function deleteLogFromSupabase(logId: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    const { error } = await supabase
+      .from('workout_logs')
+      .delete()
+      .eq('id', logId);
+
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Error al eliminar en Supabase';
+    return { success: false, error: msg };
+  }
+}

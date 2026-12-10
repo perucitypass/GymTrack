@@ -8,6 +8,7 @@ import {
   exportBackupJSON,
   importBackupJSON,
 } from '../utils/storage';
+import { getLimaDateKey } from '../utils/dateAndStats';
 import {
   Dumbbell,
   Play,
@@ -48,6 +49,9 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
   const [newExReps, setNewExReps] = useState<number>(15);
   const [newExWeight, setNewExWeight] = useState<number>(20);
   const [newExNote, setNewExNote] = useState<string>('');
+  const [confirmDeleteExId, setConfirmDeleteExId] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const effectiveDays = routineDays && routineDays.length > 0 ? routineDays : DEFAULT_ROUTINE;
   const currentDay = effectiveDays.find((d) => d.id === selectedDayTab) || effectiveDays[0] || DEFAULT_ROUTINE[0];
@@ -87,20 +91,19 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
     setEditingExerciseId(null);
   };
 
-  const handleDeleteExercise = (exId: string, exName: string) => {
-    if (window.confirm(`¿Eliminar "${exName}" de la plantilla del ${currentDay.name}?`)) {
-      const updated = effectiveDays.map((d) => {
-        if (d.id === currentDay.id) {
-          return {
-            ...d,
-            exercises: d.exercises.filter((ex) => ex.id !== exId),
-          };
-        }
-        return d;
-      });
-      saveRoutine(updated);
-      onRoutineUpdated(updated);
-    }
+  const handleDeleteExercise = (exId: string) => {
+    const updated = effectiveDays.map((d) => {
+      if (d.id === currentDay.id) {
+        return {
+          ...d,
+          exercises: d.exercises.filter((ex) => ex.id !== exId),
+        };
+      }
+      return d;
+    });
+    saveRoutine(updated);
+    onRoutineUpdated(updated);
+    setConfirmDeleteExId(null);
   };
 
   const handleAddExercise = () => {
@@ -134,14 +137,10 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
   };
 
   const handleResetDefaults = () => {
-    if (
-      window.confirm(
-        '¿Deseas restaurar la rutina original de 3 días con los pesos y notas iniciales?'
-      )
-    ) {
-      const def = resetRoutineToDefault();
-      onRoutineUpdated(def);
-    }
+    const def = resetRoutineToDefault();
+    onRoutineUpdated(def);
+    setConfirmReset(false);
+    setStatusMessage('Rutina original restaurada correctamente.');
   };
 
   const handleExportBackup = () => {
@@ -150,7 +149,7 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gymtrack-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `gymtrack-respaldo-${getLimaDateKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -162,10 +161,10 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
     reader.onload = (event) => {
       const content = event.target?.result as string;
       if (importBackupJSON(content)) {
-        alert('¡Respaldo importado correctamente!');
-        window.location.reload();
+        setStatusMessage('Respaldo importado correctamente. Recargando...');
+        setTimeout(() => window.location.reload(), 600);
       } else {
-        alert('Error al leer el archivo de respaldo.');
+        setStatusMessage('Error al leer el archivo de respaldo.');
       }
     };
     reader.readAsText(file);
@@ -309,13 +308,13 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
                     </div>
                     <div>
                       <label className="text-[10px] text-slate-400 uppercase font-semibold block mb-0.5">
-                        Peso (Kg) · Paso 0.5
+                        Peso (Kg)
                       </label>
                       <DecimalWeightInput
                         value={editWeight}
                         onChange={(val) => setEditWeight(val)}
                         size="sm"
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono-nums text-center focus:outline-none focus:border-emerald-500"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm sm:text-xs text-white font-mono-nums text-center focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                     <div>
@@ -374,21 +373,45 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 self-end sm:self-auto">
-                    <button
-                      onClick={() => handleStartEdit(ex)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-                      title="Editar parámetros"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteExercise(ex.id, ex.name)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors"
-                      title="Eliminar de la plantilla"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                  <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                    {confirmDeleteExId === ex.id ? (
+                      <div className="flex items-center gap-1.5 bg-slate-950 border border-rose-500/40 rounded-xl px-2 py-1">
+                        <span className="text-[11px] text-rose-300 font-semibold">¿Quitar?</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteExercise(ex.id)}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Sí
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteExId(null)}
+                          className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[11px] cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleStartEdit(ex)}
+                          className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Editar parámetros"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteExId(ex.id)}
+                          className="p-2 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Eliminar de la plantilla"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -467,7 +490,7 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
                 </div>
                 <div>
                   <label className="text-xs text-slate-400 font-semibold block mb-1">
-                    Peso (Kg) · Paso 0.5
+                    Peso (Kg)
                   </label>
                   <DecimalWeightInput
                     value={newExWeight}
@@ -541,15 +564,41 @@ export const RoutineManager: React.FC<RoutineManagerProps> = ({
             />
           </label>
 
-          <button
-            onClick={handleResetDefaults}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-400 hover:text-amber-400 bg-slate-800/50 hover:bg-slate-800 rounded-xl border border-slate-800 transition-colors cursor-pointer"
-            title="Restaurar rutina inicial"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Restaurar Original</span>
-          </button>
+          {confirmReset ? (
+            <div className="flex items-center gap-1.5 bg-slate-950 border border-amber-500/40 rounded-xl px-2.5 py-1.5">
+              <span className="text-xs text-amber-300 font-semibold">¿Restaurar rutina original?</span>
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+              >
+                Sí
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs cursor-pointer"
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmReset(true)}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-400 hover:text-amber-400 bg-slate-800/50 hover:bg-slate-800 rounded-xl border border-slate-800 transition-colors cursor-pointer"
+              title="Restaurar rutina inicial"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Restaurar Original</span>
+            </button>
+          )}
         </div>
+        {statusMessage && (
+          <p className="text-xs text-emerald-400 font-semibold w-full text-center sm:text-left">
+            {statusMessage}
+          </p>
+        )}
       </div>
     </div>
   );

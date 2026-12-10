@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   RoutineDay,
   WorkoutLog,
@@ -9,9 +9,10 @@ import {
 import {
   formatStopwatch,
   formatDuration,
+  toLimaDateTimeLocal,
+  fromLimaDateTimeLocal,
 } from '../utils/dateAndStats';
 import {
-  saveWorkoutLogs,
   loadWorkoutLogs,
   saveActiveWorkout,
   loadActiveWorkout,
@@ -20,6 +21,7 @@ import {
 import { DEFAULT_ROUTINE } from '../data/defaultRoutine';
 import { syncLogsToSupabase } from '../utils/supabase';
 import { DecimalWeightInput } from './DecimalWeightInput';
+import { DirectRepsInput } from './DirectRepsInput';
 import {
   Play,
   RotateCcw,
@@ -29,10 +31,8 @@ import {
   Calendar,
   Clock,
   Save,
-  Flame,
-  ChevronDown,
-  Dumbbell,
   Info,
+  AlertTriangle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -64,13 +64,18 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
   const [isStarted, setIsStarted] = useState<boolean>(false);
   const [startTime, setStartTime] = useState<string>(() => new Date().toISOString());
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
-  const [workoutDate, setWorkoutDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 16)
-  ); // For input datetime-local
+  const [workoutDate, setWorkoutDate] = useState<string>(() => toLimaDateTimeLocal(new Date()));
   const [workoutNotes, setWorkoutNotes] = useState<string>('');
   const [exercises, setExercises] = useState<LoggedExercise[]>([]);
   const [newExerciseName, setNewExerciseName] = useState<string>('');
   const [showAddCustomModal, setShowAddCustomModal] = useState<boolean>(false);
+  const [pendingAction, setPendingAction] = useState<
+    | null
+    | { type: 'discard' }
+    | { type: 'reset-time' }
+    | { type: 'switch-day'; dayId: string }
+    | { type: 'save-zero-sets' }
+  >(null);
 
   // Load from local storage if workout was active
   useEffect(() => {
@@ -79,19 +84,11 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
       setSelectedDayId(saved.routineDayId);
       setIsStarted(true);
       setStartTime(saved.startTime);
-      try {
-        setWorkoutDate(new Date(saved.startTime).toISOString().slice(0, 16));
-      } catch {
-        // fallback
-      }
+      setWorkoutDate(toLimaDateTimeLocal(saved.startTime));
       setWorkoutNotes(saved.notes || '');
       setExercises(saved.exercises);
-
-      // Immediately calculate true wall-clock elapsed time
-      const actualElapsed = getElapsedSecondsFromStart(saved.startTime);
-      setElapsedSeconds(actualElapsed);
+      setElapsedSeconds(getElapsedSecondsFromStart(saved.startTime));
     } else {
-      // Initialize with Day 1
       loadDayTemplate(initialDayId || 'dia-1');
     }
   }, []);
@@ -154,11 +151,9 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
     const targetDay = effectiveDays.find((d) => d.id === dayId) || effectiveDays[0];
     if (!targetDay) return;
 
-    // Look at past logs to find last used weights if available for smart progression
     const pastLogs = loadWorkoutLogs();
 
     const preparedExercises: LoggedExercise[] = targetDay.exercises.map((template) => {
-      // Check last log for this exercise
       let previousWeight = template.defaultWeightKg;
       let previousReps = template.targetReps;
 
@@ -198,14 +193,10 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
   };
 
   const handleDaySelect = (dayId: string) => {
+    if (dayId === selectedDayId) return;
     if (isStarted && elapsedSeconds > 30) {
-      if (
-        !window.confirm(
-          '¿Deseas cambiar de día? Se reiniciarán las series actuales del entrenamiento.'
-        )
-      ) {
-        return;
-      }
+      setPendingAction({ type: 'switch-day', dayId });
+      return;
     }
     setSelectedDayId(dayId);
     loadDayTemplate(dayId);
@@ -213,36 +204,31 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
 
   const startWorkout = () => {
     const now = new Date();
-    const nowIso = now.toISOString();
-    setStartTime(nowIso);
-    setWorkoutDate(nowIso.slice(0, 16));
+    setStartTime(now.toISOString());
+    setWorkoutDate(toLimaDateTimeLocal(now));
     setIsStarted(true);
     setElapsedSeconds(0);
   };
 
-  const resetStartTimeToNow = () => {
-    if (window.confirm('¿Reiniciar el tiempo de inicio de entrenamiento a este momento (00:00:00)?')) {
-      const now = new Date();
-      const nowIso = now.toISOString();
-      setStartTime(nowIso);
-      setWorkoutDate(nowIso.slice(0, 16));
-      setElapsedSeconds(0);
-    }
+  const confirmResetStartTime = () => {
+    const now = new Date();
+    setStartTime(now.toISOString());
+    setWorkoutDate(toLimaDateTimeLocal(now));
+    setElapsedSeconds(0);
+    setPendingAction(null);
   };
 
   // Set management
   const toggleSetCompleted = (exerciseIndex: number, setIndex: number) => {
     const updated = [...exercises];
     const targetSet = updated[exerciseIndex].sets[setIndex];
-    const willBeCompleted = !targetSet.completed;
-    targetSet.completed = willBeCompleted;
+    targetSet.completed = !targetSet.completed;
     setExercises(updated);
 
     if (!isStarted) {
       const now = new Date();
-      const nowIso = now.toISOString();
-      setStartTime(nowIso);
-      setWorkoutDate(nowIso.slice(0, 16));
+      setStartTime(now.toISOString());
+      setWorkoutDate(toLimaDateTimeLocal(now));
       setIsStarted(true);
     }
   };
@@ -257,17 +243,6 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
     setExercises(updated);
   };
 
-  const adjustSetWeight = (
-    exerciseIndex: number,
-    setIndex: number,
-    delta: number
-  ) => {
-    const updated = [...exercises];
-    const current = updated[exerciseIndex].sets[setIndex].weightKg;
-    updated[exerciseIndex].sets[setIndex].weightKg = Math.max(0, Math.round((current + delta) * 10) / 10);
-    setExercises(updated);
-  };
-
   const updateSetReps = (
     exerciseIndex: number,
     setIndex: number,
@@ -278,23 +253,10 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
     setExercises(updated);
   };
 
-  const adjustSetReps = (
-    exerciseIndex: number,
-    setIndex: number,
-    delta: number
-  ) => {
-    const updated = [...exercises];
-    const current = updated[exerciseIndex].sets[setIndex].reps;
-    updated[exerciseIndex].sets[setIndex].reps = Math.max(1, current + delta);
-    setExercises(updated);
-  };
-
-
   const removeSetFromExercise = (exerciseIndex: number, setIndex: number) => {
     const updated = [...exercises];
     if (updated[exerciseIndex].sets.length <= 1) return;
     updated[exerciseIndex].sets.splice(setIndex, 1);
-    // Renumber
     updated[exerciseIndex].sets.forEach((s, idx) => {
       s.setNumber = idx + 1;
     });
@@ -308,10 +270,8 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
   };
 
   const removeExercise = (exerciseIndex: number) => {
-    if (window.confirm(`¿Quitar "${exercises[exerciseIndex].name}" de la sesión de hoy?`)) {
-      const updated = exercises.filter((_, idx) => idx !== exerciseIndex);
-      setExercises(updated);
-    }
+    const updated = exercises.filter((_, idx) => idx !== exerciseIndex);
+    setExercises(updated);
   };
 
   const addCustomExercise = () => {
@@ -355,29 +315,13 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
       ? Math.round((totalSetsCompleted / totalSetsPlanned) * 100)
       : 0;
 
-  const handleFinishAndSave = () => {
-    if (totalSetsCompleted === 0) {
-      if (
-        !window.confirm(
-          'No has marcado ninguna serie como completada. ¿Guardar el entrenamiento de todas formas?'
-        )
-      ) {
-        return;
-      }
-    }
-
+  const commitFinishAndSave = () => {
     const dayObj = effectiveDays.find((d) => d.id === selectedDayId) || effectiveDays[0];
     const dayName = dayObj ? dayObj.name : 'Entrenamiento';
 
-    let finalStart = startTime;
-    try {
-      finalStart = new Date(workoutDate).toISOString();
-    } catch {
-      // keep
-    }
-
+    const finalStart = workoutDate ? fromLimaDateTimeLocal(workoutDate) : startTime;
     const calculatedDuration = getElapsedSecondsFromStart(finalStart);
-    const durationSec = Math.max(calculatedDuration, 60); // at least 1 min
+    const durationSec = Math.max(calculatedDuration, 60);
     const finalEnd = new Date(
       new Date(finalStart).getTime() + durationSec * 1000
     ).toISOString();
@@ -396,52 +340,109 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
       totalRepsCompleted,
     };
 
-    // Save directly to real history
     addWorkoutLog(newLog);
-    saveActiveWorkout(null); // Clear active
+    saveActiveWorkout(null);
 
     // Silent background sync to Supabase
     syncLogsToSupabase([newLog]).catch(() => {});
 
-    // Trigger celebratory confetti
     try {
       confetti({
-        particleCount: 120,
-        spread: 80,
+        particleCount: 100,
+        spread: 75,
         origin: { y: 0.6 },
       });
     } catch {
       // ignore
     }
 
+    setPendingAction(null);
     setIsStarted(false);
     setElapsedSeconds(0);
     setWorkoutNotes('');
-    loadDayTemplate(selectedDayId); // Reset to fresh routine template
+    setWorkoutDate(toLimaDateTimeLocal(new Date()));
+    loadDayTemplate(selectedDayId);
     onWorkoutSaved();
     setActiveTab('historial');
   };
 
-  const handleDiscard = () => {
-    if (
-      window.confirm(
-        '¿Estás seguro de cancelar y descartar este entrenamiento en curso?'
-      )
-    ) {
-      saveActiveWorkout(null);
-      setIsStarted(false);
-      setElapsedSeconds(0);
-      loadDayTemplate(selectedDayId);
+  const handleFinishAndSave = () => {
+    if (totalSetsCompleted === 0) {
+      setPendingAction({ type: 'save-zero-sets' });
+      return;
     }
+    commitFinishAndSave();
+  };
+
+  const confirmDiscard = () => {
+    saveActiveWorkout(null);
+    setIsStarted(false);
+    setElapsedSeconds(0);
+    setWorkoutDate(toLimaDateTimeLocal(new Date()));
+    loadDayTemplate(selectedDayId);
+    setPendingAction(null);
   };
 
   const currentDayObj = effectiveDays.find((d) => d.id === selectedDayId) || effectiveDays[0];
 
   return (
-    <div className="pb-44 md:pb-28 pt-2 sm:pt-4 max-w-5xl mx-auto px-3 sm:px-6 w-full max-w-full overflow-hidden">
+    <div className="pb-48 md:pb-28 pt-2 sm:pt-4 max-w-5xl mx-auto px-3 sm:px-6 w-full max-w-full overflow-x-clip">
+      {/* Inline Confirmation Banner (replaces window.confirm for reliable mobile/PWA behavior) */}
+      {pendingAction && (
+        <div className="mb-4 bg-slate-900 border border-amber-500/40 rounded-2xl p-4 shadow-xl">
+          <div className="flex items-start gap-2.5 mb-3">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs sm:text-sm text-slate-200 font-medium">
+              {pendingAction.type === 'discard' &&
+                '¿Descartar este entrenamiento en curso? Se perderán las series marcadas hoy.'}
+              {pendingAction.type === 'reset-time' &&
+                '¿Reiniciar la hora de inicio del entrenamiento a este momento (00:00:00)?'}
+              {pendingAction.type === 'switch-day' &&
+                '¿Cambiar de día de rutina? Se reiniciarán las series del entrenamiento actual.'}
+              {pendingAction.type === 'save-zero-sets' &&
+                'No has marcado ninguna serie como completada. ¿Guardar el entrenamiento de todas formas?'}
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingAction(null)}
+              className="px-3.5 min-h-[40px] rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (pendingAction.type === 'discard') confirmDiscard();
+                else if (pendingAction.type === 'reset-time') confirmResetStartTime();
+                else if (pendingAction.type === 'switch-day') {
+                  setSelectedDayId(pendingAction.dayId);
+                  loadDayTemplate(pendingAction.dayId);
+                  setPendingAction(null);
+                } else if (pendingAction.type === 'save-zero-sets') {
+                  commitFinishAndSave();
+                }
+              }}
+              className={`px-4 min-h-[40px] rounded-xl text-xs font-bold cursor-pointer ${
+                pendingAction.type === 'discard'
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-emerald-400 text-slate-950'
+              }`}
+            >
+              {pendingAction.type === 'discard'
+                ? 'Sí, descartar'
+                : pendingAction.type === 'save-zero-sets'
+                ? 'Guardar igualmente'
+                : 'Confirmar'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Banner / Day Selector */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 mb-6 shadow-xl">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 mb-5 shadow-xl">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
@@ -449,22 +450,23 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
               </span>
               <span className="text-slate-600">·</span>
               <span className="text-xs text-slate-400">
-                {currentDayObj?.subtitle || 'Rutina de Gimnasio'}
+                Lima, Perú (UTC-5)
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold font-display text-white tracking-tight">
+            <h1 className="text-xl sm:text-3xl font-extrabold font-display text-white tracking-tight">
               {currentDayObj?.name || 'Entrenamiento'}: {currentDayObj?.subtitle}
             </h1>
           </div>
 
           {/* Routine Day Switcher Tabs & Quick Finish */}
-          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
-            <div className="flex items-center gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800 overflow-x-auto max-w-full">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="grid grid-cols-3 md:flex items-center gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800 w-full md:w-auto">
               {effectiveDays.map((day) => (
                 <button
                   key={day.id}
+                  type="button"
                   onClick={() => handleDaySelect(day.id)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`px-3 min-h-[38px] rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                     selectedDayId === day.id
                       ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -478,7 +480,7 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
             <button
               type="button"
               onClick={handleFinishAndSave}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 cursor-pointer transition-all active:scale-95"
+              className="hidden md:flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 cursor-pointer transition-all active:scale-95"
               title="Guardar sesión y registrar en el historial"
             >
               <Save className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -488,48 +490,44 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
         </div>
 
         {/* Workout Control Bar: Date & Live Stopwatch */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-6 pt-5 border-t border-slate-800/80 items-center">
-          {/* Date and time picker */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4 sm:mt-6 pt-4 sm:pt-5 border-t border-slate-800/80 items-center">
+          {/* Date and time picker (America/Lima) */}
           <div className="flex items-center gap-2.5 bg-slate-950/60 px-3.5 py-2.5 rounded-xl border border-slate-800 text-slate-300">
             <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <label className="block text-[10px] text-slate-400 font-medium uppercase leading-none mb-1">
-                Fecha y Hora de Inicio
+                Inicio · Hora de Lima, Perú
               </label>
               <input
                 type="datetime-local"
                 value={workoutDate}
                 onChange={(e) => {
-                  setWorkoutDate(e.target.value);
-                  try {
-                    const newD = new Date(e.target.value);
-                    if (!isNaN(newD.getTime())) {
-                      const iso = newD.toISOString();
-                      setStartTime(iso);
-                      setElapsedSeconds(getElapsedSecondsFromStart(iso));
-                    }
-                  } catch {
-                    // ignore
+                  const val = e.target.value;
+                  setWorkoutDate(val);
+                  if (val) {
+                    const iso = fromLimaDateTimeLocal(val);
+                    setStartTime(iso);
+                    setElapsedSeconds(getElapsedSecondsFromStart(iso));
                   }
                 }}
-                className="bg-transparent text-xs text-white font-medium focus:outline-none w-full font-mono-nums"
+                className="bg-transparent text-sm sm:text-xs text-white font-medium focus:outline-none w-full font-mono-nums"
               />
             </div>
           </div>
 
           {/* Live Total Workout Time (Wall-Clock based) */}
-          <div className="flex items-center justify-between bg-slate-950/60 px-4 py-2.5 rounded-xl border border-slate-800">
-            <div className="flex items-center gap-3">
+          <div className="flex items-center justify-between bg-slate-950/60 px-3.5 sm:px-4 py-2.5 rounded-xl border border-slate-800">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 shrink-0">
                 <Clock className={`w-4 h-4 ${isStarted ? 'text-emerald-400 animate-pulse' : 'text-slate-400'}`} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="block text-[10px] text-slate-400 font-medium uppercase leading-none">
-                    Tiempo Total de Entrenamiento
+                  <span className="block text-[10px] text-slate-400 font-medium uppercase leading-none truncate">
+                    Tiempo Total
                   </span>
                   {isStarted && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
                       En vivo
                     </span>
@@ -541,12 +539,12 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               {!isStarted ? (
                 <button
                   type="button"
                   onClick={startWorkout}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold transition-all cursor-pointer shadow-sm"
+                  className="flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold transition-all cursor-pointer shadow-sm"
                   title="Iniciar cronómetro de entrenamiento"
                 >
                   <Play className="w-3.5 h-3.5 fill-slate-950" />
@@ -555,11 +553,11 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={resetStartTimeToNow}
-                  className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                  onClick={() => setPendingAction({ type: 'reset-time' })}
+                  className="p-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
                   title="Reiniciar hora de inicio a este momento"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-4 h-4" />
                 </button>
               )}
             </div>
@@ -567,14 +565,14 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
         </div>
 
         {/* Global Progress Indicator */}
-        <div className="mt-4 pt-3 flex items-center justify-between text-xs text-slate-400">
-          <div className="flex items-center gap-4">
+        <div className="mt-4 pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400">
+          <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
             <span>
               Series: <strong className="text-white font-mono-nums">{totalSetsCompleted}</strong> / {totalSetsPlanned}
             </span>
             <span>·</span>
             <span>
-              Volumen: <strong className="text-emerald-400 font-mono-nums">{totalVolumeKg.toLocaleString()}</strong> Kg
+              Vol: <strong className="text-emerald-400 font-mono-nums">{totalVolumeKg.toLocaleString()}</strong> Kg
             </span>
             <span>·</span>
             <span>
@@ -582,7 +580,7 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 w-32 sm:w-44">
+          <div className="flex items-center gap-2 w-full sm:w-44">
             <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-500 rounded-full transition-all duration-300"
@@ -601,164 +599,128 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
         {exercises.map((exercise, exerciseIdx) => (
           <div
             key={exercise.id + '-' + exerciseIdx}
-            className="bg-slate-900/70 border border-slate-800/90 rounded-2xl p-4 sm:p-5 shadow-lg hover:border-slate-700/80 transition-all"
+            className="bg-slate-900/70 border border-slate-800/90 rounded-2xl p-3.5 sm:p-5 shadow-lg hover:border-slate-700/80 transition-all"
           >
             {/* Exercise Header */}
-            <div className="flex items-start justify-between gap-3 mb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-400">
+            <div className="flex items-start justify-between gap-2 mb-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-slate-400 font-mono-nums">
                     #{exerciseIdx + 1}
                   </span>
-                  <h2 className="text-lg font-bold text-white tracking-tight">
+                  <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
                     {exercise.name}
                   </h2>
-                  <span className="text-xs text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded">
+                  <span className="text-[11px] text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded">
                     {exercise.category}
                   </span>
                 </div>
                 {exercise.notes && (
-                  <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
-                    <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <p className="text-xs text-slate-400 mt-1 flex items-start gap-1.5">
+                    <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                     <span>{exercise.notes}</span>
                   </p>
                 )}
               </div>
 
               <button
+                type="button"
                 onClick={() => removeExercise(exerciseIdx)}
-                className="text-slate-500 hover:text-rose-400 p-1 rounded-lg hover:bg-slate-800 transition-colors"
+                className="text-slate-500 hover:text-rose-400 p-2 rounded-lg hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
                 title="Quitar ejercicio"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Sets Table */}
-            <div className="overflow-x-auto w-full -mx-1 sm:mx-0 px-1 sm:px-0">
-              <table className="w-full text-left text-sm min-w-[320px]">
-                <thead>
-                  <tr className="text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-800/80">
-                    <th className="pb-2 w-14 text-center">Serie</th>
-                    <th className="pb-2 pl-2">Peso (Kg)</th>
-                    <th className="pb-2 pl-2">Repeticiones</th>
-                    <th className="pb-2 w-28 text-center">Estado</th>
-                    <th className="pb-2 w-10"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/50">
-                  {exercise.sets.map((set, setIdx) => (
-                    <tr
-                      key={setIdx}
-                      className={`group transition-colors ${
+            {/* Sets Grid (Fits cleanly on mobile 360px+ with zero horizontal scroll) */}
+            <div className="space-y-2">
+              {/* Column Headers */}
+              <div className="grid grid-cols-12 gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-800/80 pb-2 px-1">
+                <div className="col-span-1 text-center">#</div>
+                <div className="col-span-4 text-center">Peso (Kg)</div>
+                <div className="col-span-3 text-center">Reps</div>
+                <div className="col-span-3 text-center">Estado</div>
+                <div className="col-span-1"></div>
+              </div>
+
+              {exercise.sets.map((set, setIdx) => (
+                <div
+                  key={setIdx}
+                  className={`grid grid-cols-12 gap-1.5 sm:gap-2 items-center py-2 px-1 rounded-xl transition-colors ${
+                    set.completed
+                      ? 'bg-emerald-950/20 text-slate-200'
+                      : 'hover:bg-slate-800/30 text-slate-300'
+                  }`}
+                >
+                  {/* Set Number */}
+                  <div className="col-span-1 flex justify-center">
+                    <span
+                      className={`inline-flex items-center justify-center w-6 h-6 rounded-md font-mono-nums text-xs font-bold ${
                         set.completed
-                          ? 'bg-emerald-950/15 text-slate-200'
-                          : 'hover:bg-slate-800/30 text-slate-300'
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-slate-800 text-slate-400'
                       }`}
                     >
-                      {/* Set Number */}
-                      <td className="py-2.5 text-center">
-                        <span
-                          className={`inline-flex items-center justify-center w-6 h-6 rounded-md font-mono-nums text-xs font-bold ${
-                            set.completed
-                              ? 'bg-emerald-500/20 text-emerald-400'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
-                          {set.setNumber}
-                        </span>
-                      </td>
+                      {set.setNumber}
+                    </span>
+                  </div>
 
-                      {/* Weight Control */}
-                      <td className="py-2.5 pl-2">
-                        <div className="flex items-center gap-1">
-                          <DecimalWeightInput
-                            value={set.weightKg}
-                            onChange={(val) => updateSetWeight(exerciseIdx, setIdx, val)}
-                            onAdjust={(delta) => adjustSetWeight(exerciseIdx, setIdx, delta)}
-                            placeholder="0"
-                          />
-                          <span className="text-xs text-slate-400 font-medium ml-1">
-                            Kg
-                          </span>
-                        </div>
-                      </td>
+                  {/* Direct Editable Weight Input (No +/- buttons) */}
+                  <div className="col-span-4 flex items-center justify-center">
+                    <DecimalWeightInput
+                      value={set.weightKg}
+                      onChange={(val) => updateSetWeight(exerciseIdx, setIdx, val)}
+                      placeholder="0"
+                      className="w-full max-w-[96px] px-2 py-2 bg-slate-950/90 border border-slate-700 rounded-xl text-center font-mono-nums text-base sm:text-sm font-semibold text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none transition-colors"
+                    />
+                  </div>
 
-                      {/* Reps Control */}
-                      <td className="py-2.5 pl-2">
-                        <div className="flex items-center gap-1 max-w-[150px]">
-                          <button
-                            type="button"
-                            onClick={() => adjustSetReps(exerciseIdx, setIdx, -1)}
-                            className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-xs font-bold"
-                            title="-1 rep"
-                          >
-                            -
-                          </button>
-                          <input
-                            type="number"
-                            min="1"
-                            value={set.reps}
-                            onChange={(e) =>
-                              updateSetReps(
-                                exerciseIdx,
-                                setIdx,
-                                parseInt(e.target.value) || 1
-                              )
-                            }
-                            className="w-14 px-2 py-1 bg-slate-950/80 border border-slate-700 rounded-lg text-center font-mono-nums text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => adjustSetReps(exerciseIdx, setIdx, 1)}
-                            className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-xs font-bold"
-                            title="+1 rep"
-                          >
-                            +
-                          </button>
-                          <span className="text-xs text-slate-400 font-medium ml-1">
-                            reps
-                          </span>
-                        </div>
-                      </td>
+                  {/* Direct Editable Reps Input (No +/- buttons) */}
+                  <div className="col-span-3 flex items-center justify-center">
+                    <DirectRepsInput
+                      value={set.reps}
+                      min={1}
+                      onChange={(val) => updateSetReps(exerciseIdx, setIdx, val)}
+                      className="w-full max-w-[84px] px-2 py-2 bg-slate-950/90 border border-slate-700 rounded-xl text-center font-mono-nums text-base sm:text-sm font-semibold text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none transition-colors"
+                    />
+                  </div>
 
-                      {/* Complete Check Button */}
-                      <td className="py-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => toggleSetCompleted(exerciseIdx, setIdx)}
-                          className={`inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                            set.completed
-                              ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                              : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60'
-                          }`}
-                        >
-                          <Check
-                            className={`w-3.5 h-3.5 stroke-[3] ${
-                              set.completed ? 'text-slate-950' : 'text-slate-400'
-                            }`}
-                          />
-                          <span>{set.completed ? 'Lista' : 'Marcar'}</span>
-                        </button>
-                      </td>
+                  {/* Complete Check Button */}
+                  <div className="col-span-3 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => toggleSetCompleted(exerciseIdx, setIdx)}
+                      className={`w-full max-w-[92px] inline-flex items-center justify-center gap-1 px-2 min-h-[40px] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                        set.completed
+                          ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60'
+                      }`}
+                    >
+                      <Check
+                        className={`w-3.5 h-3.5 stroke-[3] shrink-0 ${
+                          set.completed ? 'text-slate-950' : 'text-slate-400'
+                        }`}
+                      />
+                      <span>{set.completed ? 'Lista' : 'Ok'}</span>
+                    </button>
+                  </div>
 
-                      {/* Remove Set */}
-                      <td className="py-2.5 text-right">
-                        {exercise.sets.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeSetFromExercise(exerciseIdx, setIdx)}
-                            className="text-slate-500 hover:text-rose-400 p-1 rounded transition-colors"
-                            title="Eliminar serie"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  {/* Remove Set */}
+                  <div className="col-span-1 flex justify-center">
+                    {exercise.sets.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeSetFromExercise(exerciseIdx, setIdx)}
+                        className="text-slate-500 hover:text-rose-400 p-1.5 rounded-lg transition-colors cursor-pointer"
+                        title="Eliminar serie"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* Exercise Footer: Note input */}
@@ -768,7 +730,7 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
                 placeholder="Añadir nota de sensaciones (opcional)..."
                 value={exercise.notes || ''}
                 onChange={(e) => updateExerciseNotes(exerciseIdx, e.target.value)}
-                className="bg-slate-950/50 border border-slate-800 focus:border-slate-700 text-xs text-slate-300 px-3 py-1.5 rounded-lg w-full focus:outline-none placeholder:text-slate-600"
+                className="bg-slate-950/50 border border-slate-800 focus:border-slate-700 text-xs text-slate-300 px-3 py-2 rounded-lg w-full focus:outline-none placeholder:text-slate-600"
               />
             </div>
           </div>
@@ -783,7 +745,7 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
                 value={newExerciseName}
                 onChange={(e) => setNewExerciseName(e.target.value)}
                 placeholder="Nombre del nuevo ejercicio (ej. Fondos paralelas, Polea alta)..."
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500 w-full"
+                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500 w-full"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') addCustomExercise();
                 }}
@@ -792,14 +754,14 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAddCustomModal(false)}
-                  className="px-3 py-2 text-xs font-semibold text-slate-400 hover:text-slate-200"
+                  className="px-3.5 min-h-[40px] text-xs font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   onClick={addCustomExercise}
-                  className="px-4 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl shadow-md"
+                  className="px-4 min-h-[40px] text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl shadow-md cursor-pointer"
                 >
                   Añadir a la sesión
                 </button>
@@ -812,7 +774,7 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
               className="w-full py-3.5 border-2 border-dashed border-slate-800 hover:border-slate-700 rounded-2xl text-slate-400 hover:text-slate-200 text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>+ Añadir otro ejercicio a la sesión de hoy</span>
+              <span>Añadir otro ejercicio a la sesión de hoy</span>
             </button>
           )}
         </div>
@@ -834,25 +796,25 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
 
       {/* Sticky Bottom Bar for Final Action (Positioned cleanly above mobile nav bar) */}
       <div className="fixed bottom-16 md:bottom-0 left-0 right-0 z-30 p-3 sm:p-4 bg-slate-950/95 border-t border-slate-800/90 backdrop-blur-md shadow-2xl">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          {/* Quick Summary Pill / Metadata */}
-          <div className="flex items-center gap-4 text-xs text-slate-300 w-full sm:w-auto justify-between sm:justify-start">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+          {/* Quick Summary Metadata */}
+          <div className="flex items-center gap-3 text-xs text-slate-300 w-full sm:w-auto justify-between sm:justify-start">
             <div className="flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-emerald-400" />
               <span className="font-mono-nums font-semibold text-white">
                 {formatDuration(elapsedSeconds)}
               </span>
             </div>
-            <span>·</span>
+            <span className="text-slate-700">·</span>
             <div>
               <span className="text-slate-400">Series: </span>
               <span className="font-mono-nums font-semibold text-white">
-                {totalSetsCompleted} / {totalSetsPlanned}
+                {totalSetsCompleted}/{totalSetsPlanned}
               </span>
             </div>
-            <span>·</span>
+            <span className="text-slate-700">·</span>
             <div>
-              <span className="text-slate-400">Volumen: </span>
+              <span className="text-slate-400">Vol: </span>
               <span className="font-mono-nums font-bold text-emerald-400">
                 {totalVolumeKg.toLocaleString()} Kg
               </span>
@@ -863,8 +825,8 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
             <button
               type="button"
-              onClick={handleDiscard}
-              className="px-3.5 py-2.5 rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-400 hover:text-rose-400 text-xs font-semibold transition-colors cursor-pointer"
+              onClick={() => setPendingAction({ type: 'discard' })}
+              className="px-3.5 min-h-[44px] rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-400 hover:text-rose-400 text-xs font-semibold transition-colors cursor-pointer"
             >
               Descartar
             </button>
@@ -872,7 +834,7 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
             <button
               type="button"
               onClick={handleFinishAndSave}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition-all cursor-pointer"
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 min-h-[44px] rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition-all cursor-pointer"
             >
               <Save className="w-4 h-4 stroke-[2.5]" />
               <span>Finalizar y Guardar</span>
@@ -880,7 +842,6 @@ export const ActiveWorkout: React.FC<ActiveWorkoutProps> = ({
           </div>
         </div>
       </div>
-
     </div>
   );
 };

@@ -3,7 +3,9 @@ import React, { useState, useEffect } from 'react';
 interface DecimalWeightInputProps {
   value: number;
   onChange: (val: number) => void;
+  /** @deprecated Steppers removed per user preference for direct weight entry */
   onAdjust?: (delta: number) => void;
+  /** @deprecated Steppers removed per user preference for direct weight entry */
   showSteppers?: boolean;
   min?: number;
   placeholder?: string;
@@ -14,8 +16,6 @@ interface DecimalWeightInputProps {
 export const DecimalWeightInput: React.FC<DecimalWeightInputProps> = ({
   value,
   onChange,
-  onAdjust,
-  showSteppers = true,
   min = 0,
   placeholder = '0',
   className = '',
@@ -41,7 +41,6 @@ export const DecimalWeightInput: React.FC<DecimalWeightInputProps> = ({
       } else {
         const parsed = parseFloat(raw);
         if (!isNaN(parsed)) {
-          // Keep precision to 1 decimal place max (0.5 increments or single decimal)
           const rounded = Math.round(parsed * 10) / 10;
           onChange(Math.max(min, rounded));
         }
@@ -62,69 +61,22 @@ export const DecimalWeightInput: React.FC<DecimalWeightInputProps> = ({
     }
   };
 
-  const handleStep = (delta: number) => {
-    if (onAdjust) {
-      onAdjust(delta);
-    } else {
-      const current = parseFloat(localText.replace(',', '.')) || 0;
-      const nextVal = Math.max(min, Math.round((current + delta) * 10) / 10);
-      setLocalText(nextVal === 0 && min === 0 ? '' : nextVal.toString());
-      onChange(nextVal);
-    }
-  };
-
-  if (!showSteppers) {
-    return (
-      <input
-        type="text"
-        inputMode="decimal"
-        value={localText}
-        placeholder={placeholder}
-        onChange={handleInputChange}
-        onBlur={handleBlur}
-        className={className}
-      />
-    );
-  }
-
-  const isSmall = size === 'sm';
+  const defaultClass =
+    size === 'sm'
+      ? 'w-full min-w-[56px] px-2 py-2 bg-slate-950/90 border border-slate-700 rounded-lg text-center font-mono-nums text-base sm:text-xs font-semibold text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none transition-colors'
+      : 'w-20 sm:w-24 px-2.5 py-2 bg-slate-950/90 border border-slate-700 rounded-xl text-center font-mono-nums text-base sm:text-sm font-semibold text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none transition-colors';
 
   return (
-    <div className="flex items-center gap-1">
-      <button
-        type="button"
-        onClick={() => handleStep(-0.5)}
-        className={`${
-          isSmall ? 'w-6 h-6 text-[10px]' : 'px-2 h-7 text-xs'
-        } rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-mono-nums font-bold transition-colors cursor-pointer select-none active:scale-95`}
-        title="Disminuir 0.5 Kg"
-      >
-        {isSmall ? '-' : '-0.5'}
-      </button>
-
-      <input
-        type="text"
-        inputMode="decimal"
-        value={localText}
-        placeholder={placeholder}
-        onChange={handleInputChange}
-        onBlur={handleBlur}
-        className={
-          className ||
-          'w-16 px-2 py-1 bg-slate-950/80 border border-slate-700 rounded-lg text-center font-mono-nums text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none'
-        }
-      />
-
-      <button
-        type="button"
-        onClick={() => handleStep(0.5)}
-        className={`${
-          isSmall ? 'w-6 h-6 text-[10px]' : 'px-2 h-7 text-xs'
-        } rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-mono-nums font-bold transition-colors cursor-pointer select-none active:scale-95`}
-        title="Incrementar 0.5 Kg"
-      >
-        {isSmall ? '+' : '+0.5'}
-      </button>
-    </div>
+    <input
+      type="text"
+      inputMode="decimal"
+      value={localText}
+      placeholder={placeholder}
+      onChange={handleInputChange}
+      onBlur={handleBlur}
+      onFocus={(e) => e.currentTarget.select()}
+      aria-label="Peso en kilogramos"
+      className={className || defaultClass}
+    />
   );
 };

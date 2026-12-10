@@ -6,6 +6,9 @@ import {
   getExerciseProgression,
   formatDuration,
   formatDateSpanish,
+  getLimaDateKey,
+  createLimaDate,
+  getLimaDayOfWeek,
 } from '../utils/dateAndStats';
 import {
   Calendar as CalendarIcon,
@@ -95,17 +98,16 @@ export const AnalyticsSummaries: React.FC<AnalyticsSummariesProps> = ({
     return getExerciseProgression(logs, selectedExercise);
   }, [logs, selectedExercise]);
 
-  // Calendar matrix calculation for the month
+  // Calendar matrix calculation for the month (America/Lima)
   const calendarDays = useMemo(() => {
     if (periodType !== 'mensual') return [];
     const year = monthlyStats.year;
-    const month = monthlyStats.monthDate.getMonth();
-    const firstDayOfMonth = new Date(year, month, 1);
-    const lastDayOfMonth = new Date(year, month + 1, 0);
-    const totalDays = lastDayOfMonth.getDate();
+    const monthIndex = monthlyStats.monthIndex; // 0-11
+    const firstDayLima = createLimaDate(year, monthIndex + 1, 1, false);
+    const totalDays = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
 
     // Start day of week (Monday = 1, Sunday = 0 -> convert to Mon=0..Sun=6)
-    let startDay = firstDayOfMonth.getDay() - 1;
+    let startDay = getLimaDayOfWeek(firstDayLima) - 1;
     if (startDay === -1) startDay = 6;
 
     const daysArray: { dayNum: number; dateStr: string; workouts: WorkoutLog[] }[] = [];
@@ -115,11 +117,11 @@ export const AnalyticsSummaries: React.FC<AnalyticsSummariesProps> = ({
       daysArray.push({ dayNum: 0, dateStr: '', workouts: [] });
     }
 
-    // Days of current month
+    // Days of current month in Lima timezone
     for (let d = 1; d <= totalDays; d++) {
-      const dStr = new Date(year, month, d).toISOString().split('T')[0];
+      const dStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const dayWorkouts = monthlyStats.workouts.filter((w) => {
-        return new Date(w.startTime).toISOString().split('T')[0] === dStr;
+        return getLimaDateKey(w.startTime) === dStr;
       });
       daysArray.push({ dayNum: d, dateStr: dStr, workouts: dayWorkouts });
     }
